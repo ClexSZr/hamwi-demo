@@ -115,6 +115,8 @@
       heroTitle.textContent = copy.title;
       document.getElementById("heroSub").textContent = copy.sub;
       document.getElementById("heroCardTag").textContent = copy.cardTag;
+      const numEl = document.getElementById("heroCardNum");
+      if (numEl) numEl.textContent = `0${activeSlide + 1} / 0${DATA.heroSlides.length}`;
       document.getElementById("heroCardName").textContent = copy.cardName;
       document.getElementById("heroCardMeta").textContent = copy.cardMeta;
       const detailLink = document.getElementById("heroCardDetail");
@@ -150,7 +152,7 @@
             <img class="brand-card-mark" src="${url(b.mark)}" alt="${lang === "ar" ? b.nameAr : b.nameEn}" loading="lazy">
             <h3>${lang === "ar" ? b.nameAr : b.nameEn}</h3>
             <p>${lang === "ar" ? b.descAr : b.descEn}</p>
-            <span class="brand-card-pill">${t("home.brandsExplore")} &rarr;</span>
+            <span class="brand-card-pill">${t("home.brandsExplore")} ${lang === "ar" ? "&larr;" : "&rarr;"}</span>
           </div>
         </a>
       `).join("");
