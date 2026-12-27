@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://clexszr.github.io/hamwi-demo/sitemap.xml
