@@ -10,6 +10,82 @@
 
   const t = (key) => (DATA.i18n[lang] && DATA.i18n[lang][key]) || key;
   const brandById = (id) => DATA.brands.find((b) => b.id === id);
+  const productBySlug = (slug) => DATA.products.find((p) => p.slug === slug);
+
+  /* ================= B2B QUOTE & SAMPLE BASKET ================= */
+  const QUOTE_KEY = "hamwi_quote_basket";
+  function loadQuote() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(QUOTE_KEY) || "[]");
+      return Array.isArray(raw) ? raw.filter((it) => it && productBySlug(it.slug)) : [];
+    } catch {
+      return [];
+    }
+  }
+  function saveQuote(list) {
+    localStorage.setItem(QUOTE_KEY, JSON.stringify(list));
+  }
+  let quoteBasket = loadQuote();
+
+  function addToQuote(slug, weight) {
+    const p = productBySlug(slug);
+    if (!p) return;
+    const chosenWeight = weight || p.weights[0];
+    const existing = quoteBasket.find((it) => it.slug === slug && it.weight === chosenWeight);
+    if (existing) {
+      existing.qty = (existing.qty || 1) + 1;
+    } else {
+      quoteBasket.push({ slug, weight: chosenWeight, qty: 1 });
+    }
+    saveQuote(quoteBasket);
+    renderQuoteUI();
+    if (typeof window._syncQuoteButtons === "function") window._syncQuoteButtons();
+    if (typeof window._syncExportPreview === "function") window._syncExportPreview();
+  }
+
+  function removeFromQuote(idx) {
+    quoteBasket.splice(idx, 1);
+    saveQuote(quoteBasket);
+    renderQuoteUI();
+    if (typeof window._syncQuoteButtons === "function") window._syncQuoteButtons();
+    if (typeof window._syncExportPreview === "function") window._syncExportPreview();
+  }
+
+  function updateQuoteQty(idx, delta) {
+    if (!quoteBasket[idx]) return;
+    quoteBasket[idx].qty = Math.max(1, (quoteBasket[idx].qty || 1) + delta);
+    saveQuote(quoteBasket);
+    renderQuoteUI();
+    if (typeof window._syncExportPreview === "function") window._syncExportPreview();
+  }
+
+  function clearQuote() {
+    quoteBasket = [];
+    saveQuote(quoteBasket);
+    renderQuoteUI();
+    if (typeof window._syncQuoteButtons === "function") window._syncQuoteButtons();
+    if (typeof window._syncExportPreview === "function") window._syncExportPreview();
+  }
+
+  function buildQuoteText() {
+    const lines = lang === "ar"
+      ? ["السادة فريق التصدير والمبيعات في مجموعة بن الحموي،", "أرغب بطلب عرض سعر / عينات للقائمة التالية:"]
+      : ["Dear Ben Al-Hamwi Group Export & Trade Desk,", "Please share wholesale/export pricing for the following selected products:"];
+    quoteBasket.forEach((it, i) => {
+      const p = productBySlug(it.slug);
+      if (!p) return;
+      const b = brandById(p.brand);
+      const pName = lang === "ar" ? p.nameAr : p.nameEn;
+      const bName = b ? (lang === "ar" ? b.nameAr : b.nameEn) : "";
+      lines.push(`${i + 1}. ${pName} (${bName}) | ${it.weight} | ${lang === "ar" ? "الكمية" : "Qty"}: ${it.qty}`);
+    });
+    lines.push(
+      lang === "ar"
+        ? "(طلب تسعير من قائمة التسعير التفاعلية في النسخة المقترحة لموقع مجموعة بن الحموي)"
+        : "(B2B Quote List generated from the Ben Al-Hamwi Group interactive preview)"
+    );
+    return lines.join("\n");
+  }
 
   function trackMetaLead(payload) {
     window.__HAMWI_LAST_LEAD__ = {
@@ -27,6 +103,95 @@
     }
   }
 
+  function renderQuoteUI() {
+    const count = quoteBasket.reduce((s, it) => s + (it.qty || 1), 0);
+    const hdrBadge = document.getElementById("headerQuoteCount");
+    const fltBar = document.getElementById("quoteFloatingBar");
+    const fltCount = document.getElementById("quoteFloatCount");
+    if (hdrBadge) {
+      hdrBadge.textContent = String(count);
+      hdrBadge.classList.toggle("has-items", count > 0);
+    }
+    if (fltCount) fltCount.textContent = String(quoteBasket.length);
+    if (fltBar) fltBar.hidden = quoteBasket.length === 0;
+
+    const body = document.getElementById("quoteDrawerBody");
+    const foot = document.getElementById("quoteDrawerFoot");
+    if (!body || !foot) return;
+
+    if (quoteBasket.length === 0) {
+      body.innerHTML = `<div class="quote-empty">${t("quote.empty")}</div>`;
+      foot.innerHTML = `<a href="${url("products/")}" class="btn-secondary" style="width:100%">${t("hero.ctaCatalog")}</a>`;
+      return;
+    }
+
+    body.innerHTML = quoteBasket.map((it, idx) => {
+      const p = productBySlug(it.slug);
+      if (!p) return "";
+      const b = brandById(p.brand);
+      const pName = lang === "ar" ? p.nameAr : p.nameEn;
+      const bName = b ? (lang === "ar" ? b.nameAr : b.nameEn) : "";
+      return `
+        <div class="quote-item">
+          <img src="${url(p.gallery[0])}" alt="${pName}">
+          <div class="quote-item-info">
+            <div class="quote-item-brand">${bName}</div>
+            <a href="${url(`products/${p.slug}/`)}" class="quote-item-name">${pName}</a>
+            <div class="quote-item-meta">${lang === "ar" ? p.roastAr : p.roastEn} · <span class="ltr">${it.weight}</span></div>
+            <div class="quote-item-controls">
+              <div class="qty-stepper">
+                <button type="button" data-q-dec="${idx}" aria-label="Decrease">-</button>
+                <span class="ltr">${it.qty}</span>
+                <button type="button" data-q-inc="${idx}" aria-label="Increase">+</button>
+              </div>
+              <button type="button" class="quote-remove-btn" data-q-rm="${idx}">${t("quote.remove")}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const msg = buildQuoteText();
+    const waHref = `https://wa.me/${DATA.demoWhatsappNumber}?text=${encodeURIComponent(msg)}`;
+    const mailHref = `mailto:${DATA.officialEmail}?subject=${encodeURIComponent(lang === "ar" ? "طلب تسعير وعينات من مجموعة بن الحموي" : "Ben Al-Hamwi Group B2B Quote Request")}&body=${encodeURIComponent(msg)}`;
+
+    foot.innerHTML = `
+      <div class="quote-foot-actions">
+        <a href="${waHref}" target="_blank" rel="noopener" class="btn-wa" id="quoteSendWaBtn">${t("quote.sendWa")}</a>
+        <a href="${mailHref}" class="btn-secondary">${t("quote.sendMail")}</a>
+        <a href="${url("export/")}" class="btn-outline btn-sm">${t("quote.toExport")}</a>
+        <button type="button" class="quote-clear-btn" id="quoteClearBtn">${t("quote.clear")}</button>
+      </div>
+    `;
+
+    body.querySelectorAll("[data-q-dec]").forEach((btn) => btn.addEventListener("click", () => updateQuoteQty(Number(btn.dataset.qDec), -1)));
+    body.querySelectorAll("[data-q-inc]").forEach((btn) => btn.addEventListener("click", () => updateQuoteQty(Number(btn.dataset.qInc), 1)));
+    body.querySelectorAll("[data-q-rm]").forEach((btn) => btn.addEventListener("click", () => removeFromQuote(Number(btn.dataset.qRm))));
+    const clearBtn = document.getElementById("quoteClearBtn");
+    if (clearBtn) clearBtn.addEventListener("click", clearQuote);
+    const waBtn = document.getElementById("quoteSendWaBtn");
+    if (waBtn) {
+      waBtn.addEventListener("click", () => {
+        trackMetaLead({ contentName: "B2B Quote Basket", category: "Quote_List", items: quoteBasket.length, channel: "whatsapp" });
+      });
+    }
+  }
+
+  function openQuoteDrawer() {
+    const ov = document.getElementById("quoteOverlay");
+    const dr = document.getElementById("quoteDrawer");
+    if (ov) ov.hidden = false;
+    if (dr) dr.hidden = false;
+    renderQuoteUI();
+  }
+  function closeQuoteDrawer() {
+    const ov = document.getElementById("quoteOverlay");
+    const dr = document.getElementById("quoteDrawer");
+    if (ov) ov.hidden = true;
+    if (dr) dr.hidden = true;
+  }
+
+  /* ================= WHATSAPP PRODUCT HELPER ================= */
   function buildProductWaUrl({ productName, brandName, weight, channelLabel }) {
     const lines = lang === "ar"
       ? [
@@ -63,6 +228,7 @@
     const tag = lang === "ar" ? p.tagAr : p.tagEn;
     const summary = lang === "ar" ? p.summaryAr : p.summaryEn;
     const bName = b ? (lang === "ar" ? b.nameAr : b.nameEn) : "";
+    const inQuote = quoteBasket.some((it) => it.slug === p.slug);
     return `
       <article class="product-card">
         <a href="${url(`products/${p.slug}/`)}" class="p-stage">
@@ -78,11 +244,20 @@
         </div>
         <div class="p-actions">
           <a href="${url(`products/${p.slug}/`)}" class="btn-card-detail">${t("card.details")}</a>
-          <button type="button" class="btn-card-wa" data-quick-wa="${p.slug}">${t("card.wa")}</button>
+          <button type="button" class="btn-card-quote ${inQuote ? "added" : ""}" data-add-quote="${p.slug}">${inQuote ? t("card.inQuote") : t("card.addQuote")}</button>
         </div>
       </article>
     `;
   }
+
+  window._syncQuoteButtons = () => {
+    document.querySelectorAll("[data-add-quote]").forEach((btn) => {
+      const slug = btn.getAttribute("data-add-quote");
+      const inQuote = quoteBasket.some((it) => it.slug === slug);
+      btn.classList.toggle("added", inQuote);
+      btn.textContent = inQuote ? t("card.inQuote") : t("card.addQuote");
+    });
+  };
 
   function applyStaticI18n() {
     document.documentElement.lang = lang;
@@ -98,6 +273,25 @@
       const k = el.getAttribute("data-i18n-placeholder");
       if (DATA.i18n[lang][k]) el.setAttribute("placeholder", DATA.i18n[lang][k]);
     });
+  }
+
+  function renderBlogCards(containerEl, linkPrefix) {
+    if (!containerEl) return;
+    const arrow = lang === "ar" ? "&larr;" : "&rarr;";
+    containerEl.innerHTML = DATA.blogPosts.map((post) => `
+      <article class="blog-card">
+        <a href="${url(`${linkPrefix}${post.slug}/`)}" class="blog-card-media">
+          <img src="${url(post.image)}" alt="${lang === "ar" ? post.titleAr : post.titleEn}" loading="lazy">
+          <span class="blog-card-cat">${lang === "ar" ? post.categoryAr : post.categoryEn}</span>
+        </a>
+        <div class="blog-card-body">
+          <div class="blog-card-date">${lang === "ar" ? post.dateAr : post.dateEn}</div>
+          <h3><a href="${url(`${linkPrefix}${post.slug}/`)}">${lang === "ar" ? post.titleAr : post.titleEn}</a></h3>
+          <p>${lang === "ar" ? post.excerptAr : post.excerptEn}</p>
+          <a href="${url(`${linkPrefix}${post.slug}/`)}" class="blog-card-link">${t("blog.readMore")} ${arrow}</a>
+        </div>
+      </article>
+    `).join("");
   }
 
   /* ================= HOME PAGE ================= */
@@ -144,18 +338,21 @@
     const renderBrands = () => {
       const el = document.getElementById("homeBrandsGrid");
       if (!el) return;
-      el.innerHTML = DATA.brands.map((b) => `
-        <a href="${url(`products/?brand=${b.id}`)}" class="brand-card">
-          <img class="brand-card-bg" src="${url(b.bg)}" alt="${lang === "ar" ? b.nameAr : b.nameEn}" loading="lazy">
-          <div class="brand-card-scrim"></div>
-          <div class="brand-card-body">
-            <img class="brand-card-mark" src="${url(b.mark)}" alt="${lang === "ar" ? b.nameAr : b.nameEn}" loading="lazy">
-            <h3>${lang === "ar" ? b.nameAr : b.nameEn}</h3>
-            <p>${lang === "ar" ? b.descAr : b.descEn}</p>
-            <span class="brand-card-pill">${t("home.brandsExplore")} ${lang === "ar" ? "&larr;" : "&rarr;"}</span>
-          </div>
-        </a>
-      `).join("");
+      el.innerHTML = DATA.brands.map((b) => {
+        const cnt = DATA.products.filter((p) => p.brand === b.id).length;
+        return `
+          <a href="${url(`products/?brand=${b.id}`)}" class="brand-card">
+            <img class="brand-card-bg" src="${url(b.bg)}" alt="${lang === "ar" ? b.nameAr : b.nameEn}" loading="lazy">
+            <div class="brand-card-scrim"></div>
+            <div class="brand-card-body">
+              <img class="brand-card-mark" src="${url(b.mark)}" alt="${lang === "ar" ? b.nameAr : b.nameEn}" loading="lazy">
+              <h3>${lang === "ar" ? b.nameAr : b.nameEn}</h3>
+              <p>${lang === "ar" ? b.kickerAr : b.kickerEn}</p>
+              <span class="brand-card-pill">${t("home.brandsExplore")} (${cnt}) ${lang === "ar" ? "&larr;" : "&rarr;"}</span>
+            </div>
+          </a>
+        `;
+      }).join("");
     };
 
     const renderFeatured = () => {
@@ -191,8 +388,47 @@
       renderSlide(activeSlide);
       renderBrands();
       renderFeatured();
+      renderBlogCards(document.getElementById("homeBlogGrid"), "blog/");
     };
     window._rerenderPage();
+  }
+
+  /* ================= DEDICATED BRANDS PAGE (/brands/) ================= */
+  function initBrandsPage() {
+    const grid = document.getElementById("brandsPageGrid");
+    if (!grid) return;
+
+    const render = () => {
+      const arrow = lang === "ar" ? "&larr;" : "&rarr;";
+      grid.innerHTML = DATA.brands.map((b) => {
+        const items = DATA.products.filter((p) => p.brand === b.id);
+        const samples = items.slice(0, 3).map((p) => (lang === "ar" ? p.nameAr : p.nameEn));
+        return `
+          <article class="brand-showcase-card">
+            <div class="brand-showcase-media">
+              <img class="brand-showcase-bg" src="${url(b.bg)}" alt="${lang === "ar" ? b.nameAr : b.nameEn}" loading="lazy">
+              <div class="brand-card-scrim"></div>
+              <div class="brand-showcase-overlay">
+                <img class="brand-card-mark" src="${url(b.mark)}" alt="${lang === "ar" ? b.nameAr : b.nameEn}" loading="lazy">
+                <span class="brand-count-badge">${items.length} ${lang === "ar" ? "منتجات" : "Products"}</span>
+              </div>
+            </div>
+            <div class="brand-showcase-body">
+              <div class="p-brand">${lang === "ar" ? b.kickerAr : b.kickerEn}</div>
+              <h2>${lang === "ar" ? b.nameAr : b.nameEn}</h2>
+              <p>${lang === "ar" ? b.descAr : b.descEn}</p>
+              <div class="p-weights">
+                ${samples.map((s) => `<span class="p-weight-chip">${s}</span>`).join("")}
+                ${items.length > 3 ? `<span class="p-weight-chip ltr">+${items.length - 3}</span>` : ""}
+              </div>
+              <a href="${url(`products/?brand=${b.id}`)}" class="btn-secondary btn-sm">${t("brands.ctaProducts")} (${items.length}) ${arrow}</a>
+            </div>
+          </article>
+        `;
+      }).join("");
+    };
+    window._rerenderPage = render;
+    render();
   }
 
   /* ================= CATALOG PAGE (/products/) ================= */
@@ -216,7 +452,10 @@
       const profileWrap = document.getElementById("profileFilterPills");
       const brandItems = [
         { id: "all", label: t("catalog.allBrands") },
-        ...DATA.brands.map((b) => ({ id: b.id, label: lang === "ar" ? b.nameAr : b.nameEn }))
+        ...DATA.brands.map((b) => {
+          const cnt = DATA.products.filter((p) => p.brand === b.id).length;
+          return { id: b.id, label: `${lang === "ar" ? b.nameAr : b.nameEn} (${cnt})` };
+        })
       ];
       brandWrap.innerHTML = brandItems.map((it) => `
         <button type="button" class="filter-pill ${it.id === activeBrand ? "active" : ""}" data-b="${it.id}">${it.label}</button>
@@ -245,7 +484,11 @@
         if (activeBrand !== "all" && p.brand !== activeBrand) return false;
         if (activeProfile !== "all" && p.profile !== activeProfile) return false;
         if (q) {
-          const hay = [p.nameAr, p.nameEn, p.summaryAr, p.summaryEn, p.tagAr, p.tagEn, ...p.weights].join(" ").toLowerCase();
+          const b = brandById(p.brand);
+          const hay = [
+            p.nameAr, p.nameEn, p.summaryAr, p.summaryEn, p.tagAr, p.tagEn,
+            b ? b.nameAr : "", b ? b.nameEn : "", ...p.weights
+          ].join(" ").toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -253,7 +496,7 @@
 
       countEl.textContent = lang === "ar"
         ? `عرض ${filtered.length} من أصل ${DATA.products.length} منتجاً رسمياً`
-        : `Showing ${filtered.length} of ${DATA.products.length} official product lines`;
+        : `Showing ${filtered.length} of ${DATA.products.length} official products`;
 
       if (filtered.length === 0) {
         grid.innerHTML = "";
@@ -295,7 +538,7 @@
     const root = document.getElementById("pdpRoot");
     if (!root) return;
     const slug = root.dataset.slug;
-    const p = DATA.products.find((item) => item.slug === slug);
+    const p = productBySlug(slug);
     if (!p) return;
 
     let selectedWeight = p.weights[0];
@@ -380,7 +623,7 @@
 
             <div class="pdp-cta-stack">
               <a href="${waHref}" target="_blank" rel="noopener" class="btn-wa" id="pdpWaLink">${t("pdp.ctaWa")}</a>
-              <a href="${url("export/")}" class="btn-outline">${t("pdp.ctaPortal")}</a>
+              <button type="button" class="btn-secondary" id="pdpAddQuoteBtn">${t("pdp.ctaQuote")}</button>
             </div>
 
             <div class="demo-notice">${t("pdp.demoNotice")}</div>
@@ -423,6 +666,13 @@
           trackMetaLead({ contentName: name, category: p.brand, weight: selectedWeight, channel: selectedChannel });
         });
       }
+      const addBtn = document.getElementById("pdpAddQuoteBtn");
+      if (addBtn) {
+        addBtn.addEventListener("click", () => {
+          addToQuote(p.slug, selectedWeight);
+          openQuoteDrawer();
+        });
+      }
 
       const relatedGrid = document.getElementById("pdpRelatedGrid");
       if (relatedGrid) {
@@ -437,8 +687,128 @@
     renderPdp();
   }
 
-  /* ================= B2B EXPORT PORTAL (/export/) ================= */
-  function initExport() {
+  /* ================= STORY & CEO MESSAGE (/our-story/ & /about/) ================= */
+  function initStory() {
+    const timelineEl = document.getElementById("aboutTimeline");
+    const ceoRoot = document.getElementById("ceoMessageRoot");
+    if (!timelineEl && !ceoRoot) return;
+
+    const renderStory = () => {
+      if (timelineEl) {
+        timelineEl.innerHTML = DATA.milestones.map((m) => `
+          <article class="timeline-card">
+            <div class="timeline-year">${m.year}</div>
+            <h3>${lang === "ar" ? m.titleAr : m.titleEn}</h3>
+            <p>${lang === "ar" ? m.textAr : m.textEn}</p>
+          </article>
+        `).join("");
+      }
+      if (ceoRoot) {
+        const c = DATA.ceoMessage;
+        ceoRoot.innerHTML = `
+          <div class="ceo-card">
+            <div class="ceo-portrait">
+              <img src="${url(c.image)}" alt="${lang === "ar" ? c.titleAr : c.titleEn}" loading="lazy">
+            </div>
+            <div class="ceo-copy">
+              <span class="section-eyebrow">${lang === "ar" ? c.dateAr : c.dateEn}</span>
+              <h2 class="section-title">${lang === "ar" ? c.titleAr : c.titleEn}</h2>
+              <blockquote class="ceo-quote">${lang === "ar" ? c.originalAr : c.originalEn}</blockquote>
+              <p>${lang === "ar" ? c.leadAr : c.leadEn}</p>
+              <p>${lang === "ar" ? c.bodyAr : c.bodyEn}</p>
+              <a href="${url("blog/ceo-message/")}" class="section-link">${t("story.ceoLink")}</a>
+            </div>
+          </div>
+        `;
+      }
+    };
+
+    window._rerenderPage = renderStory;
+    renderStory();
+  }
+
+  /* ================= BLOG INDEX & ARTICLE PAGES (/blog/) ================= */
+  function initBlog() {
+    const listGrid = document.getElementById("blogListGrid");
+    const articleRoot = document.getElementById("blogArticleRoot");
+    if (!listGrid && !articleRoot) return;
+
+    const renderBlog = () => {
+      if (listGrid) {
+        renderBlogCards(listGrid, "blog/");
+      }
+      if (articleRoot) {
+        const slug = articleRoot.dataset.slug;
+        const post = DATA.blogPosts.find((x) => x.slug === slug);
+        if (!post) return;
+        const bc = document.getElementById("articleBreadcrumbTitle");
+        if (bc) bc.textContent = lang === "ar" ? post.titleAr : post.titleEn;
+        const paras = lang === "ar" ? post.paragraphsAr : post.paragraphsEn;
+        articleRoot.innerHTML = `
+          <div class="article-meta">
+            <span class="pdp-brand-pill">${lang === "ar" ? post.categoryAr : post.categoryEn}</span>
+            <span class="article-date">${lang === "ar" ? post.dateAr : post.dateEn}</span>
+          </div>
+          <h1 class="pdp-title">${lang === "ar" ? post.titleAr : post.titleEn}</h1>
+          <div class="article-hero-img">
+            <img src="${url(post.image)}" alt="${lang === "ar" ? post.titleAr : post.titleEn}">
+          </div>
+          <div class="article-body">
+            ${paras.map((pr) => `<p>${pr}</p>`).join("")}
+          </div>
+          <div class="article-foot">
+            <a href="${url("blog/")}" class="btn-outline btn-sm">${t("blog.back")}</a>
+            <a href="${url("export/")}" class="btn-primary btn-sm">${t("home.exportCta")}</a>
+          </div>
+        `;
+      }
+    };
+
+    window._rerenderPage = renderBlog;
+    renderBlog();
+  }
+
+  /* ================= COMPANY PROFILE & CATALOGUES (/company-profile/) ================= */
+  function initProfile() {
+    const root = document.getElementById("cataloguesRoot");
+    if (!root) return;
+
+    const render = () => {
+      root.innerHTML = DATA.catalogues.map((cat) => {
+        const title = lang === "ar" ? cat.titleAr : cat.titleEn;
+        const msg = lang === "ar"
+          ? `مرحباً فريق مجموعة بن الحموي، أرغب بالحصول على النسخة المحدثة وقائمة الأسعار لـ: ${title}`
+          : `Hello Ben Al-Hamwi Group Export Desk, please share the latest edition and B2B price list for: ${title}`;
+        const waHref = `https://wa.me/${DATA.demoWhatsappNumber}?text=${encodeURIComponent(msg)}`;
+        return `
+          <article class="catalogue-card">
+            <div class="catalogue-cover">
+              <img src="${url(cat.image)}" alt="${title}" loading="lazy">
+            </div>
+            <div class="catalogue-info">
+              <span class="pdp-brand-pill">${lang === "ar" ? cat.badgeAr : cat.badgeEn}</span>
+              <h2>${title}</h2>
+              <p>${lang === "ar" ? cat.descAr : cat.descEn}</p>
+              <ul class="catalogue-highlights">
+                ${(lang === "ar" ? cat.highlightsAr : cat.highlightsEn).map((h) => `<li>${h}</li>`).join("")}
+              </ul>
+              <div class="catalogue-note">${lang === "ar" ? cat.originalSizeNoteAr : cat.originalSizeNoteEn}</div>
+              <div class="catalogue-actions">
+                <a href="${waHref}" target="_blank" rel="noopener" class="btn-wa btn-sm">${t("profile.reqWa")}</a>
+                <a href="${url("products/")}" class="btn-secondary btn-sm">${t("profile.browseOnline")}</a>
+                <a href="${cat.pdfUrl}" target="_blank" rel="noopener" class="btn-outline btn-sm">${t("profile.openPdf")}</a>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("");
+    };
+    window._rerenderPage = render;
+    render();
+  }
+
+  /* ================= B2B EXPORT PORTAL & CONTACT PAGE (/export/ & /contact/) ================= */
+  function initExportAndContact() {
     const form = document.getElementById("exportForm");
     if (!form) return;
 
@@ -452,8 +822,9 @@
       { ar: "سوريا - دمشق وريفها", en: "Syria - Damascus & Rif Dimashq" },
       { ar: "سوريا - حلب / الساحل / الوسطى", en: "Syria - Aleppo / Coast / Central" },
       { ar: "الإمارات العربية المتحدة", en: "United Arab Emirates" },
+      { ar: "جمهورية مصر العربية", en: "Arab Republic of Egypt" },
       { ar: "المملكة العربية السعودية", en: "Saudi Arabia" },
-      { ar: "الأردن / العراق / لبنان / مصر", en: "Jordan / Iraq / Lebanon / Egypt" },
+      { ar: "الأردن / العراق / لبنان / تركيا", en: "Jordan / Iraq / Lebanon / Turkey" },
       { ar: "دول الخليج (الكويت / قطر / عُمان / البحرين)", en: "GCC (Kuwait / Qatar / Oman / Bahrain)" },
       { ar: "أوروبا (ألمانيا / السويد / هولندا / أخرى)", en: "Europe (Germany / Sweden / Netherlands / Other)" },
       { ar: "أمريكا الشمالية / أستراليا / أسواق أخرى", en: "North America / Australia / Other Markets" }
@@ -487,6 +858,11 @@
         .map((b) => (lang === "ar" ? b.nameAr : b.nameEn));
       const company = (companyInp.value || "").trim();
       const notes = (notesInp.value || "").trim();
+      const quoteLines = quoteBasket.map((it) => {
+        const p = productBySlug(it.slug);
+        return p ? `  * ${lang === "ar" ? p.nameAr : p.nameEn} (${it.weight}) x${it.qty}` : null;
+      }).filter(Boolean);
+
       const lines = lang === "ar"
         ? [
             "السادة إدارة التصدير والمبيعات في مجموعة بن الحموي،",
@@ -495,6 +871,7 @@
             `- السوق المستهدف: ${regions[selectedRegion].ar}`,
             `- حجم الطلب التقديري: ${volumes[selectedVolume].ar}`,
             `- العلامات المطلوبة: ${bNames.length ? bNames.join("، ") : "كافة علامات المجموعة"}`,
+            quoteLines.length ? "- منتجات محددة من سلة التسعير:\n" + quoteLines.join("\n") : null,
             company ? `- اسم الشركة / التاجر: ${company}` : null,
             notes ? `- ملاحظات إضافية: ${notes}` : null,
             "(نموذج استفسار من النسخة التفاعلية المقترحة لموقع مجموعة بن الحموي)"
@@ -506,6 +883,7 @@
             `- Target Market: ${regions[selectedRegion].en}`,
             `- Estimated Volume: ${volumes[selectedVolume].en}`,
             `- Target Brands: ${bNames.length ? bNames.join(", ") : "Full Portfolio"}`,
+            quoteLines.length ? "- Selected Quote List Items:\n" + quoteLines.join("\n") : null,
             company ? `- Company / Buyer: ${company}` : null,
             notes ? `- Notes: ${notes}` : null,
             "(Structured inquiry from the Ben Al-Hamwi Group interactive preview)"
@@ -522,6 +900,7 @@
         : `Export & Distribution Inquiry: ${regions[selectedRegion].en}`;
       mailBtn.href = `mailto:${DATA.officialEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}`;
     };
+    window._syncExportPreview = updatePreview;
 
     const renderControls = () => {
       typeSel.innerHTML = types.map((it, i) => `<option value="${i}" ${i === selectedType ? "selected" : ""}>${lang === "ar" ? it.ar : it.en}</option>`).join("");
@@ -547,6 +926,16 @@
         });
       });
 
+      const socialDir = document.getElementById("socialDirectory");
+      if (socialDir) {
+        socialDir.innerHTML = DATA.socialChannels.map((ch) => `
+          <a href="${ch.url}" target="_blank" rel="noopener" class="social-dir-card">
+            <span>${lang === "ar" ? ch.labelAr : ch.labelEn}</span>
+            <span class="ltr">&nearr;</span>
+          </a>
+        `).join("");
+      }
+
       updatePreview();
     };
 
@@ -559,37 +948,69 @@
       trackMetaLead({ contentName: "B2B Export Configurator", category: "Export_Portal", channel: "whatsapp" });
     });
 
+    // Contact page tabs + general form wiring
+    document.querySelectorAll("[data-contact-tab]").forEach((tabBtn) => {
+      tabBtn.addEventListener("click", () => {
+        const target = tabBtn.dataset.contactTab;
+        document.querySelectorAll("[data-contact-tab]").forEach((b) => {
+          const active = b.dataset.contactTab === target;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-selected", String(active));
+        });
+        const expPane = document.getElementById("contactExportPane");
+        const genPane = document.getElementById("contactGeneralPane");
+        if (expPane) expPane.hidden = target !== "export";
+        if (genPane) genPane.hidden = target !== "general";
+      });
+    });
+
+    const genName = document.getElementById("genName");
+    const genCountry = document.getElementById("genCountry");
+    const genMsg = document.getElementById("genMsg");
+    const genWa = document.getElementById("genWaBtn");
+    const genMail = document.getElementById("genMailBtn");
+    const updateGenLinks = () => {
+      if (!genWa || !genMail) return;
+      const body = [
+        lang === "ar" ? "مرحباً مجموعة بن الحموي،" : "Hello Ben Al-Hamwi Group,",
+        genName && genName.value ? `${lang === "ar" ? "الاسم" : "Name"}: ${genName.value}` : null,
+        genCountry && genCountry.value ? `${lang === "ar" ? "الدولة" : "Country"}: ${genCountry.value}` : null,
+        genMsg && genMsg.value ? `${lang === "ar" ? "الرسالة" : "Message"}: ${genMsg.value}` : null
+      ].filter(Boolean).join("\n");
+      genWa.href = `https://wa.me/${DATA.demoWhatsappNumber}?text=${encodeURIComponent(body)}`;
+      genMail.href = `mailto:${DATA.officialEmail}?subject=${encodeURIComponent(lang === "ar" ? "استفسار عام - موقع بن الحموي" : "General Inquiry - Hamwi Website")}&body=${encodeURIComponent(body)}`;
+    };
+    if (genName) {
+      [genName, genCountry, genMsg].forEach((el) => el && el.addEventListener("input", updateGenLinks));
+      updateGenLinks();
+    }
+
     window._rerenderPage = renderControls;
     renderControls();
   }
 
-  /* ================= ABOUT & FACTORIES (/about/) ================= */
-  function initAbout() {
-    const timelineEl = document.getElementById("aboutTimeline");
-    if (!timelineEl) return;
-
-    const renderAbout = () => {
-      timelineEl.innerHTML = DATA.milestones.map((m) => `
-        <article class="timeline-card">
-          <div class="timeline-year">${m.year}</div>
-          <h3>${lang === "ar" ? m.titleAr : m.titleEn}</h3>
-          <p>${lang === "ar" ? m.textAr : m.textEn}</p>
-        </article>
-      `).join("");
-    };
-
-    window._rerenderPage = renderAbout;
-    renderAbout();
-  }
-
   /* ================= GLOBAL EVENTS ================= */
   document.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-quick-wa]");
-    if (!btn) return;
-    const slug = btn.getAttribute("data-quick-wa");
-    const p = DATA.products.find((x) => x.slug === slug);
-    if (p) openProductWa(p);
+    const waBtn = e.target.closest("[data-quick-wa]");
+    if (waBtn) {
+      const p = productBySlug(waBtn.getAttribute("data-quick-wa"));
+      if (p) openProductWa(p);
+      return;
+    }
+    const qBtn = e.target.closest("[data-add-quote]");
+    if (qBtn) {
+      addToQuote(qBtn.getAttribute("data-add-quote"));
+    }
   });
+
+  const hdrQuoteBtn = document.getElementById("headerQuoteBtn");
+  const fltOpenBtn = document.getElementById("quoteFloatOpenBtn");
+  const qCloseBtn = document.getElementById("quoteCloseBtn");
+  const qOverlay = document.getElementById("quoteOverlay");
+  if (hdrQuoteBtn) hdrQuoteBtn.addEventListener("click", openQuoteDrawer);
+  if (fltOpenBtn) fltOpenBtn.addEventListener("click", openQuoteDrawer);
+  if (qCloseBtn) qCloseBtn.addEventListener("click", closeQuoteDrawer);
+  if (qOverlay) qOverlay.addEventListener("click", closeQuoteDrawer);
 
   const langBtn = document.getElementById("langToggle");
   if (langBtn) {
@@ -597,6 +1018,7 @@
       lang = lang === "ar" ? "en" : "ar";
       localStorage.setItem("hamwi_lang", lang);
       applyStaticI18n();
+      renderQuoteUI();
       if (typeof window._rerenderPage === "function") window._rerenderPage();
     });
   }
@@ -611,9 +1033,13 @@
   }
 
   applyStaticI18n();
+  renderQuoteUI();
   initHome();
+  initBrandsPage();
   initCatalog();
   initPdp();
-  initExport();
-  initAbout();
+  initStory();
+  initBlog();
+  initProfile();
+  initExportAndContact();
 })();
